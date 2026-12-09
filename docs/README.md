@@ -125,7 +125,7 @@ A NetworkReader definition.
   <tr>
     <td><b>type</b></td>
     <td>str</td>
-    <td><i>The type of NetworkReader</i></td>
+    <td><i>The type of NetworkReader: BBPConnectomeReader, PsyNeuLinkReader, or SonataReader</i></td>
  </tr>
 
 
@@ -782,4 +782,3 @@ An Input definition.
 
 
 </table>
-

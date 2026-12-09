@@ -117,6 +117,26 @@ class TestGenerationSecurity(unittest.TestCase):
         self.assertEqual(cell.default_initial_values["v"], -65)
         self.assertFalse(os.path.exists(self.marker))
 
+    def test_pynn_simulator_rejects_executable_component_names(self):
+        handler = MagicMock()
+        handler.populations = {}
+        net = Network(id="net")
+        net.cells.append(Cell(id="cell", pynn_cell=self.payload))
+        sim = Simulation(id="sim", duration=1, dt=0.1)
+        with patch("neuromllite.PyNNHandler.PyNNHandler", return_value=handler):
+            with self.assertRaisesRegex(ValueError, "PyNN component name"):
+                generate_and_run(sim, simulator="PyNN_neuroml", network=net)
+        handler.set_cells.assert_not_called()
+
+        handler = PyNNHandler.__new__(PyNNHandler)
+        handler.sim = MagicMock()
+        handler.input_sources = {}
+        with self.assertRaisesRegex(ValueError, "PyNN component name"):
+            handler.add_input_source(
+                InputSource(id="stim", pynn_input=self.payload), Network(id="net")
+            )
+        self.assertFalse(os.path.exists(self.marker))
+
     def test_pynn_handler_ids_are_data(self):
         handler = PyNNHandler.__new__(PyNNHandler)
         handler.populations = {}

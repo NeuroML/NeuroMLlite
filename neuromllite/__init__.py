@@ -382,7 +382,7 @@ class NetworkReader(NMLBase):
     A NetworkReader definition.
 
     Args:
-        type: The type of NetworkReader
+        type: The type of NetworkReader: BBPConnectomeReader, PsyNeuLinkReader, or SonataReader
         parameters: Dictionary of parameters for the NetworkReader
     """
 
