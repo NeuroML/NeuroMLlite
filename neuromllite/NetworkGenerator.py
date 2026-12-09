@@ -12,11 +12,28 @@ import numpy as np
 import os
 import random
 import time
+from importlib import import_module
+import keyword
 
 import lems.api as lems  # from pylems
 
 DEFAULT_NET_GENERATION_SEED = 1234
 DEFAULT_SIMULATION_SEED = 5678
+
+
+def _validate_name(name, description):
+    if (
+        not isinstance(name, str)
+        or not name.isidentifier()
+        or keyword.iskeyword(name)
+        or name.startswith("_")
+    ):
+        raise ValueError("Invalid %s: %r" % (description, name))
+    return name
+
+
+def _pynn_component(module, name):
+    return getattr(module, _validate_name(name, "PyNN component name"))
 
 
 def __TEMP_CHECK_IF_SET(value):
@@ -69,12 +86,15 @@ def generate_network(
     rng, seed = _get_rng_for_network(nl_model)
 
     if nl_model.network_reader:
-        exec(
-            "from neuromllite.%s import %s"
-            % (nl_model.network_reader.type, nl_model.network_reader.type)
-        )
-
-        network_reader = eval("%s()" % (nl_model.network_reader.type))
+        reader_type = nl_model.network_reader.type
+        reader_modules = {
+            "BBPConnectomeReader": "neuromllite.BBPConnectomeReader",
+            "PsyNeuLinkReader": "neuromllite.PsyNeuLinkReader",
+            "SonataReader": "neuromllite.SonataReader",
+        }
+        if reader_type not in reader_modules:
+            raise ValueError("Unsupported network reader type: %r" % reader_type)
+        network_reader = getattr(import_module(reader_modules[reader_type]), reader_type)()
         network_reader.parameters = nl_model.network_reader.parameters
 
         network_reader.parse(handler)
@@ -582,7 +602,7 @@ def _extract_pynn_components_to_neuroml(nl_model, nml_doc=None):
                                 synapse.parameters[p], nl_model.parameters
                             )
 
-                temp_cell = eval("pyNN.neuroml.%s(**cell_params)" % c.pynn_cell)
+                temp_cell = _pynn_component(pyNN.neuroml, c.pynn_cell)(**cell_params)
 
                 if c.pynn_cell != "SpikeSourcePoisson" and c.pynn_cell != "HH_cond_exp":
                     temp_cell.default_initial_values["v"] = temp_cell.parameter_space[
@@ -623,7 +643,7 @@ def _extract_pynn_components_to_neuroml(nl_model, nml_doc=None):
             input_params = copy.deepcopy(i.parameters) if i.parameters else {}
             for ip in input_params:
                 input_params[ip] = evaluate(input_params[ip], nl_model.parameters)
-            temp_input = eval("pyNN.neuroml.%s(**input_params)" % (i.pynn_input))
+            temp_input = _pynn_component(pyNN.neuroml, i.pynn_input)(**input_params)
             # print('%s'%(['%s->%s'%(p.id,p.amplitude) for p in nml_doc.pulse_generators]))
             pg_id = temp_input.add_to_nml_doc(nml_doc, None)
             # print('>> %s ±   %s; %s; %s'%(i,temp_input,pg_id,['%s->%s'%(p.id,p.amplitude) for p in nml_doc.pulse_generators]))
@@ -746,9 +766,10 @@ def generate_neuroml2_from_network(
                     nml_doc.poisson_firing_synapses.append(input)
 
                 for p in input_params:
-                    exec(
-                        'input.%s = "%s"'
-                        % (p, evaluate(input_params[p], nl_model.parameters))
+                    setattr(
+                        input,
+                        _validate_name(p, "input parameter name"),
+                        str(evaluate(input_params[p], nl_model.parameters)),
                     )
 
     for c in nl_model.cells:
@@ -836,9 +857,10 @@ def generate_neuroml2_from_network(
                 )
 
             for p in cell_params:
-                exec(
-                    'cell.%s = "%s"'
-                    % (p, evaluate(cell_params[p], nl_model.parameters))
+                setattr(
+                    cell,
+                    _validate_name(p, "cell parameter name"),
+                    str(evaluate(cell_params[p], nl_model.parameters)),
                 )
 
     for s in nl_model.synapses:
@@ -1181,7 +1203,7 @@ plt.show()
                                 c.parameters[p], network.parameters
                             )
 
-                    temp_cell = eval("pyNN.neuroml.%s(**cell_params)" % c.pynn_cell)
+                    temp_cell = _pynn_component(pyNN.neuroml, c.pynn_cell)(**cell_params)
 
                     mappings = {
                         "i_offset": "I_e",
@@ -1594,7 +1616,7 @@ if __name__ == "__main__":
 
                     dont_set_here = ["tau_syn_E", "e_rev_E", "tau_syn_I", "e_rev_I"]
                     for d in dont_set_here:
-                        if d in c.parameters:
+                        if d in cell_params:
                             print("Problem with %s, %s" % (c.id, c.parameters))
                             raise Exception(
                                 "Synaptic parameters like %s should be set " % d
@@ -1603,15 +1625,13 @@ if __name__ == "__main__":
                     if c.id in syn_cell_params:
                         cell_params.update(syn_cell_params[c.id])
                     print_v("Creating cell with params: %s" % cell_params)
-                    exec(
-                        'cells["%s"] = pynn_handler.sim.%s(**cell_params)'
-                        % (c.id, c.pynn_cell)
+                    cells[c.id] = _pynn_component(pynn_handler.sim, c.pynn_cell)(
+                        **cell_params
                     )
 
                     if c.pynn_cell != "SpikeSourcePoisson":
-                        exec(
-                            "cells['%s'].default_initial_values['v'] = cells['%s'].parameter_space['v_rest'].base_value"
-                            % (c.id, c.id)
+                        cells[c.id].default_initial_values["v"] = (
+                            cells[c.id].parameter_space["v_rest"].base_value
                         )
 
             pynn_handler.set_cells(cells)
