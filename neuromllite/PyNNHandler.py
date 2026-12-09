@@ -36,6 +36,8 @@ class PyNNHandler(DefaultNetworkHandler):
         self.receptor_types = receptor_types
 
     def add_input_source(self, input_source, network):
+        from neuromllite.NetworkGenerator import _pynn_component
+
         input_params = input_source.parameters if input_source.parameters else {}
 
         for ip in input_params:
@@ -66,14 +68,14 @@ class PyNNHandler(DefaultNetworkHandler):
                         % (p, input_params[p], input_source.id)
                     )
 
-            exec(
-                'self.input_sources["%s"] = self.sim.NoisyCurrentSource(**pynn_input_params)'
-                % (input_source.id)
+            self.input_sources[input_source.id] = self.sim.NoisyCurrentSource(
+                **pynn_input_params
             )
         else:
-            exec(
-                'self.input_sources["%s"] = self.sim.%s(**input_params)'
-                % (input_source.id, input_source.pynn_input)
+            self.input_sources[input_source.id] = _pynn_component(
+                self.sim, input_source.pynn_input
+            )(
+                **input_params
             )
 
         # print(['%s (%s): %s'%(i, type(self.input_sources[i]),self.input_sources[i].simple_parameters()) for i in self.input_sources])
@@ -108,12 +110,11 @@ class PyNNHandler(DefaultNetworkHandler):
             + sizeInfo
         )
 
-        exec(
-            'self.POP_%s = self.sim.Population(%s, self.cells["%s"], label="%s")'
-            % (population_id, size, component, population_id)
+        population = self.sim.Population(
+            size, self.cells[component], label=population_id
         )
-        # exec('print_v(self.POP_%s)'%(population_id))
-        exec('self.populations["%s"] = self.POP_%s' % (population_id, population_id))
+        setattr(self, "POP_%s" % population_id, population)
+        self.populations[population_id] = population
 
     #
     #  Should be overridden to create specific cell instance
@@ -121,9 +122,9 @@ class PyNNHandler(DefaultNetworkHandler):
     def handle_location(self, id, population_id, component, x, y, z):
         # self.printLocationInformation(id, population_id, component, x, y, z)
 
-        exec("self.POP_%s.positions[0][%s] = %s" % (population_id, id, x))
-        exec("self.POP_%s.positions[1][%s] = %s" % (population_id, id, y))
-        exec("self.POP_%s.positions[2][%s] = %s" % (population_id, id, z))
+        self.populations[population_id].positions[0][id] = x
+        self.populations[population_id].positions[1][id] = y
+        self.populations[population_id].positions[2][id] = z
 
     def handle_projection(
         self,
@@ -158,7 +159,7 @@ class PyNNHandler(DefaultNetworkHandler):
             + synInfo
         )
 
-        exec("self.projection__%s_conns = []" % (projName))
+        setattr(self, "projection__%s_conns" % projName, [])
 
     #
     #  Should be overridden to handle network connection
@@ -182,9 +183,8 @@ class PyNNHandler(DefaultNetworkHandler):
         # self.print_connection_information(projName, id, prePop, postPop, synapseType, preCellId, postCellId, weight)
         # print_v("Src cell: %d, seg: %f, fract: %f -> Tgt cell %d, seg: %f, fract: %f; weight %s, delay: %s ms" % (preCellId,preSegId,preFract,postCellId,postSegId,postFract, weight, delay))
 
-        exec(
-            "self.projection__%s_conns.append((%s,%s,float(%s),float(%s)))"
-            % (projName, preCellId, postCellId, weight, delay)
+        getattr(self, "projection__%s_conns" % projName).append(
+            (preCellId, postCellId, float(weight), float(delay))
         )
 
     #
@@ -203,19 +203,18 @@ class PyNNHandler(DefaultNetworkHandler):
             + " completed"
         )
 
-        # exec('print(self.projection__%s_conns)'%projName)
-        exec(
-            'self.projection__%s_connector = self.sim.FromListConnector(self.projection__%s_conns, column_names=["weight", "delay"])'
-            % (projName, projName)
+        connector = self.sim.FromListConnector(
+            getattr(self, "projection__%s_conns" % projName),
+            column_names=["weight", "delay"],
         )
-
-        exec(
-            'self.projections["%s"] = self.sim.Projection(self.populations["%s"],self.populations["%s"], '
-            % (projName, prePop, postPop)
-            + "connector=self.projection__%s_connector, " % projName
-            + "synapse_type=self.sim.StaticSynapse(weight=%s, delay=%s), " % (1, 5)
-            + 'receptor_type="%s", ' % (self.receptor_types[synapse])
-            + 'label="%s")' % projName
+        setattr(self, "projection__%s_connector" % projName, connector)
+        self.projections[projName] = self.sim.Projection(
+            self.populations[prePop],
+            self.populations[postPop],
+            connector=connector,
+            synapse_type=self.sim.StaticSynapse(weight=1, delay=5),
+            receptor_type=self.receptor_types[synapse],
+            label=projName,
         )
 
         # exec('print(self.projections["%s"].describe())'%projName)
@@ -249,10 +248,7 @@ class PyNNHandler(DefaultNetworkHandler):
         # exec('print  self.POP_%s'%(population_id))
         # exec('print  self.POP_%s[%s]'%(population_id,cellId))
 
-        exec(
-            "self.POP_%s[%s].inject(self.input_sources[component]) "
-            % (population_id, cellId)
-        )
+        self.populations[population_id][cellId].inject(self.input_sources[component])
         # exec('self.input_sources[component].inject_into(self.populations["%s"])'%(population_id))
 
         # exec('pulse = self.sim.DCSource(amplitude=0.9, start=19, stop=89)')
